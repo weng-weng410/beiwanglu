@@ -42,7 +42,7 @@ function renderInput(m, ctx, text, errorMsg = '') {
     </div>
     <div class="err" id="src-err" role="alert"></div>
     ${errorMsg ? `<div class="ai-error">😵 ${esc(errorMsg)}<button class="btn btn-sm btn-ghost" data-act="manual">改用手動填寫</button></div>` : ''}
-    <div class="privacy">🔒 按下「AI 幫我整理」後，貼上的文字會傳送至 Google Gemini 處理（目前為模擬版本，文字不會離開你的瀏覽器）。AI 的結果會先讓你確認，確認後才會儲存。</div>`);
+    <div class="privacy">🔒 按下「AI 幫我整理」後，貼上的文字會傳送至 Google Gemini 處理，請不要貼上密碼等敏感資料。AI 的結果會先讓你確認，確認後才會儲存。</div>`);
   m.setFoot(`
     <button class="link-btn" data-act="manual" style="margin-right:auto">不用 AI，手動填寫</button>
     <button class="btn btn-ghost" data-close>取消</button>

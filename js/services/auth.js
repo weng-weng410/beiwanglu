@@ -1,41 +1,32 @@
-// 服務層：登入
-// W13：模擬 Google 登入（規格 5a），登入狀態存在 localStorage，重新整理仍維持登入
-// W14：改用 Firebase Authentication（GoogleAuthProvider + signInWithPopup + onAuthStateChanged），匯出的函式名稱不變
+// 服務層：Google 登入（Firebase Authentication）
+import { app } from './firebase.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as fbSignOut, onAuthStateChanged }
+  from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 
-export const MOCK_MODE = true;
+const auth = getAuth(app);
 
-const KEY = 'beiwanglu:mockUser';
-const listeners = new Set();
-let current = read();
+const MESSAGES = {
+  'auth/popup-closed-by-user': '登入視窗被關閉了，請再試一次',
+  'auth/cancelled-popup-request': '登入視窗被關閉了，請再試一次',
+  'auth/popup-blocked': '瀏覽器擋住了登入視窗，請允許這個網站開啟彈出式視窗',
+  'auth/network-request-failed': '網路連線有問題，請檢查網路後再試',
+  'auth/unauthorized-domain': '這個網址還沒加入 Firebase 的授權網域',
+};
 
-function read() {
-  try {
-    return JSON.parse(localStorage.getItem(KEY) || 'null');
-  } catch {
-    return null;
-  }
-}
-
-function emit() {
-  listeners.forEach((fn) => fn(current));
-}
-
+/** 登入狀態改變時呼叫 fn(user | null)；重新整理後 Firebase 會自動恢復登入 */
 export function onAuthChange(fn) {
-  listeners.add(fn);
-  setTimeout(() => fn(current), 0);
-  return () => listeners.delete(fn);
+  return onAuthStateChanged(auth, (u) =>
+    fn(u && { uid: u.uid, displayName: u.displayName || '', email: u.email || '', photoURL: u.photoURL || '' }));
 }
 
 export async function signIn() {
-  await new Promise((r) => setTimeout(r, 600));
-  current = { uid: 'demo-user', displayName: '示範同學', email: 'demo@example.com', photoURL: '' };
-  localStorage.setItem(KEY, JSON.stringify(current));
-  emit();
-  return current;
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (err) {
+    throw new Error(MESSAGES[err.code] || err.code || err.message);
+  }
 }
 
-export async function signOut() {
-  current = null;
-  localStorage.removeItem(KEY);
-  emit();
-}
+export const signOut = () => fbSignOut(auth);

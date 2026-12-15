@@ -4,13 +4,14 @@
 
 把 eeclass 公告或上課筆記貼進來，AI 整理出課程、繳交項目與期限，確認後存成待辦，依期限提醒、逐項打勾，讓作業不再被忘記。
 
-## 目前進度（W13）
+線上版：https://weng-weng410.github.io/beiwanglu/
 
-- 前端完成 F1–F11，資料與服務都是模擬的：
-  - 登入是假的。
-  - 資料存在瀏覽器的 localStorage。
-  - AI 用規則比對模擬。
-- W14 會改接 Firebase Authentication、Cloud Firestore 和 Firebase AI Logic。
+## 使用技術
+
+- 登入：Firebase Authentication（Google）
+- 資料庫：Cloud Firestore，安全規則限本人讀寫
+- AI：Firebase AI Logic（Gemini），以 App Check 保護
+- 部署：GitHub Pages
 
 ## 架構
 
@@ -22,11 +23,11 @@ js/
     app.js  views.js  editor.js  modals.js  dom.js
   logic/               邏輯層：期限、狀態、排序、驗證（純函式）
     assignments.js  dates.js
-  services/            服務層：auth.js（登入）、ai.js（AI 解析與本週摘要）
-  data/                資料層：repository.js（資料讀寫）、seed.js（示範資料）
+  services/            服務層：auth.js（登入）、ai.js（AI 解析與本週摘要）、firebase.js（初始化）
+  data/                資料層：repository.js（Firestore 讀寫與即時同步）
 ```
 
-介面層只透過 `services/` 和 `data/` 的介面存取資料。串接 Firebase 時只需要換掉這兩層的實作。
+介面層只透過 `services/` 和 `data/` 的介面存取資料。
 
 ## 本機執行
 

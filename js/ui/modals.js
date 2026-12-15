@@ -4,7 +4,7 @@ import { paletteHtml } from './views.js';
 import { validateCourseName, nextColor } from '../logic/assignments.js';
 
 /** P2：首次登入（沒有課程）時引導建立課程，可跳過（D3） */
-export function openOnboarding(ctx, { onDone, onSeed }) {
+export function openOnboarding(ctx, { onDone }) {
   let color = nextColor(ctx.getCourses());
   const m = openModal({ title: '👋 歡迎使用被忘錄', dismissible: false, size: 'sm' });
 
@@ -19,8 +19,7 @@ export function openOnboarding(ctx, { onDone, onSeed }) {
         ${paletteHtml(color)}
         <div class="err" id="onb-err" role="alert"></div>
       </form>
-      ${courses.length ? `<div><div class="label" style="margin-bottom:6px">已加入（${courses.length}）</div><div class="onb-list">${courses.map((c) => `<span><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</span>`).join('')}</div></div>` : ''}
-      ${ctx.mock ? '<div class="privacy">模擬模式：也可以 <button class="link-btn" data-act="seed" type="button">直接載入示範資料</button>（12 門課與數份作業）。</div>' : ''}`);
+      ${courses.length ? `<div><div class="label" style="margin-bottom:6px">已加入（${courses.length}）</div><div class="onb-list">${courses.map((c) => `<span><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</span>`).join('')}</div></div>` : ''}`);
     m.setFoot(`
       <button class="btn btn-ghost" data-act="skip">稍後再說</button>
       <button class="btn btn-teal" data-act="done" ${courses.length ? '' : 'disabled'}>完成，開始使用</button>`);
@@ -32,7 +31,12 @@ export function openOnboarding(ctx, { onDone, onSeed }) {
     const input = $('#onb-name', m.el);
     const msg = validateCourseName(input.value, ctx.getCourses());
     if (msg) { $('#onb-err', m.el).textContent = msg; return; }
-    await ctx.repo.addCourse({ name: input.value, color });
+    try {
+      await ctx.repo.addCourse({ name: input.value, color });
+    } catch (err) {
+      $('#onb-err', m.el).textContent = `新增失敗：${err.message}`;
+      return;
+    }
     color = nextColor(ctx.getCourses());
     render();
   };
@@ -41,7 +45,6 @@ export function openOnboarding(ctx, { onDone, onSeed }) {
     if (sw) { color = sw.dataset.color; m.el.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b === sw)); return; }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'skip' || act === 'done') { m.close(); onDone(); }
-    if (act === 'seed') { await onSeed(); m.close(); onDone(); }
   };
   render();
 }
@@ -66,7 +69,12 @@ export function openCourseEditor(ctx, course) {
     const name = $('#ce-name', m.el).value;
     const msg = validateCourseName(name, ctx.getCourses(), course.id);
     if (msg) { $('#ce-err', m.el).textContent = msg; return; }
-    await ctx.repo.updateCourse(course.id, { name, color });
+    try {
+      await ctx.repo.updateCourse(course.id, { name, color });
+    } catch (err) {
+      $('#ce-err', m.el).textContent = `儲存失敗：${err.message}`;
+      return;
+    }
     toast('課程已更新');
     m.close();
   };

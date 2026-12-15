@@ -12,7 +12,7 @@ export function paletteHtml(selected, attr = 'data-color') {
 }
 
 // ---------- 側邊選單 ----------
-export function sideHtml({ view, filterCourse, courses, groups, user, mock }) {
+export function sideHtml({ view, filterCourse, courses, groups, user }) {
   const open = [...groups.todo, ...groups.overdue];
   const nav = [
     ['todo', '☰', '待辦', groups.todo.length, ''],
@@ -40,8 +40,6 @@ export function sideHtml({ view, filterCourse, courses, groups, user, mock }) {
       }).join('') : '<div class="side-empty">還沒有課程，到「課程管理」新增吧</div>'}
     </div>
     <div class="side-foot">
-      ${mock ? `<div class="mock-box"><b>模擬模式</b>：資料只存在這個瀏覽器（測試用）
-        <div class="row"><button data-action="mock-seed">載入示範資料</button><button data-action="mock-clear">清空資料</button></div></div>` : ''}
       <div class="user">
         <div class="avatar">${user.photoURL ? `<img src="${esc(safeUrl(user.photoURL))}" alt="">` : initial}</div>
         <div class="who"><b>${esc(user.displayName || '使用者')}</b><small>已登入 Google</small></div>

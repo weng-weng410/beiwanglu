@@ -1,103 +1,110 @@
-// 資料層：課程與作業的讀寫與即時訂閱
-// W13：用 localStorage 模擬 Firestore（規格 5a）
-// W14：新增 createFirestoreRepository(uid)，保持相同的方法與回傳格式，介面層不需修改
-import { newId } from '../logic/assignments.js';
+// 資料層：課程與作業的讀寫與即時訂閱（Cloud Firestore）
+// 路徑：users/{uid}/courses、users/{uid}/assignments，安全規則限本人讀寫（規格 B-6）
+// 介面層一律使用 ISO 字串，Timestamp 的轉換只在這個檔案處理
+import { app } from '../services/firebase.js';
+import {
+  getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, getDocs, onSnapshot,
+  query, where, writeBatch, serverTimestamp, Timestamp,
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 
-const storageKey = (uid) => `beiwanglu:v1:${uid}`;
-const clone = (o) => JSON.parse(JSON.stringify(o));
-const emptyDb = () => ({ courses: [], assignments: [] });
-const networkDelay = () => new Promise((r) => setTimeout(r, 120)); // 模擬網路延遲
+const db = getFirestore(app);
 
-/**
- * @param {string} uid 使用者 id（對應 Firestore 的 users/{uid}）
- * 方法：
- *  subscribe(cb)                 → 取消訂閱函式；cb({courses, assignments}) 在每次變更時呼叫（對應 onSnapshot）
- *  addCourse / updateCourse / deleteCourse（連同作業刪除，規格 2b）
- *  addAssignment / updateAssignment / deleteAssignment
- */
-export function createLocalRepository(uid) {
-  const key = storageKey(uid);
-  const listeners = new Set();
+const toTs = (iso) => (iso ? Timestamp.fromDate(new Date(iso)) : null);
+const toIso = (ts) => (ts ? ts.toDate().toISOString() : '');
 
-  const load = () => {
-    try {
-      return { ...emptyDb(), ...JSON.parse(localStorage.getItem(key) || 'null') };
-    } catch {
-      return emptyDb();
-    }
+/** Firestore 文件 → 介面層物件 */
+function readCourse(d) {
+  const x = d.data({ serverTimestamps: 'estimate' });
+  return { id: d.id, name: x.name, color: x.color, createdAt: toIso(x.createdAt) };
+}
+
+function readAssignment(d) {
+  const x = d.data({ serverTimestamps: 'estimate' });
+  return {
+    ...x,
+    id: d.id,
+    items: (x.items || []).map((i) => ({ ...i, dueAt: toIso(i.dueAt) })),
+    dueAt: toIso(x.dueAt),
+    completedAt: toIso(x.completedAt) || null,
+    createdAt: toIso(x.createdAt),
+    updatedAt: toIso(x.updatedAt),
   };
-  let db = load();
+}
 
-  const emit = () => {
-    const snap = clone(db);
-    listeners.forEach((fn) => fn(snap));
+/** 介面層物件 → Firestore 欄位（只寫入規格定義的欄位） */
+function writeAssignment(a) {
+  return {
+    courseId: a.courseId,
+    title: a.title,
+    items: a.items.map((i) => ({
+      id: i.id, name: i.name, method: i.method || '', link: i.link || '', dueAt: toTs(i.dueAt), done: !!i.done,
+    })),
+    dueAt: toTs(a.dueAt),
+    status: a.status,
+    completedAt: toTs(a.completedAt),
+    sourceText: a.sourceText || '',
+    createdBy: a.createdBy,
+    needsReview: a.needsReview || [],
+    updatedAt: serverTimestamp(),
   };
-  const commit = () => {
-    localStorage.setItem(key, JSON.stringify(db));
-    emit();
-  };
-  const nowIso = () => new Date().toISOString();
+}
+
+/** 寫入前檢查網路，並把 Firebase 錯誤碼轉成看得懂的訊息 */
+async function write(fn) {
+  if (!navigator.onLine) throw new Error('目前沒有網路連線');
+  try {
+    return await fn();
+  } catch (err) {
+    throw new Error(describe(err));
+  }
+}
+
+function describe(err) {
+  if (err.code === 'permission-denied') return '沒有權限，請重新登入';
+  if (err.code === 'unavailable') return '連不上資料庫，請檢查網路';
+  return err.code || err.message;
+}
+
+export function createRepository(uid) {
+  const courses = collection(db, 'users', uid, 'courses');
+  const assignments = collection(db, 'users', uid, 'assignments');
 
   return {
-    subscribe(cb) {
-      listeners.add(cb);
-      queueMicrotask(() => cb(clone(db)));
-      return () => listeners.delete(cb);
+    /** 兩個集合都從伺服器讀到後才第一次呼叫 cb，避免離線時誤判成「沒有資料」 */
+    subscribe(cb, onError) {
+      const snap = { courses: null, assignments: null };
+      const listen = (key, ref, read) => onSnapshot(ref, { includeMetadataChanges: true }, (s) => {
+        if (!snap[key] && s.metadata.fromCache) return;
+        snap[key] = s.docs.map(read);
+        if (snap.courses && snap.assignments) cb({ ...snap });
+      }, (err) => onError?.(new Error(describe(err))));
+      const stops = [listen('courses', courses, readCourse), listen('assignments', assignments, readAssignment)];
+      return () => stops.forEach((stop) => stop());
     },
 
-    async addCourse({ name, color }) {
-      await networkDelay();
-      const course = { id: newId(), name: name.trim(), color, createdAt: nowIso() };
-      db.courses.push(course);
-      commit();
-      return clone(course);
-    },
+    addCourse: ({ name, color }) => write(async () => {
+      const ref = await addDoc(courses, { name: name.trim(), color, createdAt: serverTimestamp() });
+      return { id: ref.id, name: name.trim(), color };
+    }),
 
-    async updateCourse(id, patch) {
-      await networkDelay();
-      const c = db.courses.find((x) => x.id === id);
-      if (!c) throw new Error('找不到這門課程');
-      Object.assign(c, { name: patch.name?.trim() ?? c.name, color: patch.color ?? c.color });
-      commit();
-    },
+    updateCourse: (id, { name, color }) => write(() => updateDoc(doc(courses, id), { name: name.trim(), color })),
 
-    /** 規格 2b：刪除課程時連同該課程的作業一起刪除（Firestore 版用 writeBatch） */
-    async deleteCourse(id) {
-      await networkDelay();
-      db.courses = db.courses.filter((c) => c.id !== id);
-      db.assignments = db.assignments.filter((a) => a.courseId !== id);
-      commit();
-    },
+    /** 規格 2b：課程與它的作業在同一個批次刪除，不會只刪一半 */
+    deleteCourse: (id) => write(async () => {
+      const batch = writeBatch(db);
+      const owned = await getDocs(query(assignments, where('courseId', '==', id)));
+      owned.forEach((d) => batch.delete(d.ref));
+      batch.delete(doc(courses, id));
+      await batch.commit();
+    }),
 
-    async addAssignment(data) {
-      await networkDelay();
-      const t = nowIso();
-      const a = { ...clone(data), id: newId(), createdAt: t, updatedAt: t };
-      db.assignments.push(a);
-      commit();
-      return clone(a);
-    },
+    addAssignment: (data) => write(async () => {
+      const ref = await addDoc(assignments, { ...writeAssignment(data), createdAt: serverTimestamp() });
+      return { id: ref.id };
+    }),
 
-    async updateAssignment(id, data) {
-      await networkDelay();
-      const i = db.assignments.findIndex((a) => a.id === id);
-      if (i < 0) throw new Error('找不到這份作業');
-      const { id: _ignored, createdAt, ...rest } = clone(data);
-      db.assignments[i] = { ...db.assignments[i], ...rest, updatedAt: nowIso() };
-      commit();
-    },
+    updateAssignment: (id, data) => write(() => updateDoc(doc(assignments, id), writeAssignment(data))),
 
-    async deleteAssignment(id) {
-      await networkDelay();
-      db.assignments = db.assignments.filter((a) => a.id !== id);
-      commit();
-    },
-
-    // ---- 以下僅供 W13 模擬模式測試（D8），串接 Firebase 後移除 ----
-    async replaceAll(data) {
-      await networkDelay();
-      db = { ...emptyDb(), ...clone(data) };
-      commit();
-    },
+    deleteAssignment: (id) => write(() => deleteDoc(doc(assignments, id))),
   };
 }

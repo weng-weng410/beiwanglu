@@ -1,8 +1,7 @@
 // 介面層：主控制器（狀態、畫面切換、事件處理），透過服務層與資料層介面存取資料
 import * as auth from '../services/auth.js';
 import * as ai from '../services/ai.js';
-import { createLocalRepository } from '../data/repository.js';
-import { buildSeed } from '../data/seed.js';
+import { createRepository } from '../data/repository.js';
 import { partition, countByLevel, toggleItem, nextColor, validateCourseName } from '../logic/assignments.js';
 import { startOfDay, startOfMonth } from '../logic/dates.js';
 import { $, esc, toast, confirmDialog, setBusy } from './dom.js';
@@ -25,7 +24,6 @@ let state = initialState();
 const ctx = {
   get repo() { return state.repo; },
   ai,
-  mock: auth.MOCK_MODE,
   getCourses: () => state.courses,
   getGroups: () => partition(state.assignments, new Date()),
   onSaved: (id) => selectAssignment(id),
@@ -60,8 +58,9 @@ export function start() {
 // ---------- 登入／登出 ----------
 function enter(user) {
   if (state.user?.uid === user.uid) return;
+  if (state.user) leave(); // 換帳號時先清掉前一位使用者的資料
   state.user = user;
-  state.repo = createLocalRepository(user.uid);
+  state.repo = createRepository(user.uid);
   state.unsub = state.repo.subscribe((snap) => {
     state.courses = [...snap.courses].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     state.assignments = snap.assignments;
@@ -71,7 +70,10 @@ function enter(user) {
     state.loaded = true;
     render();
     if (first) maybeOnboard();
-  });
+  }, (err) => toast(`讀取資料失敗：${err.message}`, 'error'));
+  $('#side').innerHTML = '';
+  $('#detail').innerHTML = '';
+  $('#main').innerHTML = '<p class="muted">正在讀取你的作業…</p>';
   $('#login-view').hidden = true;
   appEl().hidden = false;
 }
@@ -89,7 +91,6 @@ function maybeOnboard() {
   if (state.courses.length || localStorage.getItem(onboardKey())) return;
   openOnboarding(ctx, {
     onDone: () => localStorage.setItem(onboardKey(), '1'),
-    onSeed: () => state.repo.replaceAll(buildSeed(new Date())),
   });
 }
 
@@ -101,7 +102,7 @@ function render() {
   const courseOf = (id) => state.courses.find((c) => c.id === id);
   if (!state.newCourseColor || state.courses.some((c) => c.color === state.newCourseColor)) state.newCourseColor = nextColor(state.courses);
 
-  $('#side').innerHTML = V.sideHtml({ ...state, groups, mock: auth.MOCK_MODE });
+  $('#side').innerHTML = V.sideHtml({ ...state, groups });
 
   // 保留課程管理輸入框中尚未送出的文字
   const pending = $('#new-course-name');
@@ -136,7 +137,16 @@ function go(view) {
 }
 
 // ---------- 事件 ----------
+/** 資料庫寫入失敗時顯示原因 */
 async function onClick(e) {
+  try {
+    await handleClick(e);
+  } catch (err) {
+    toast(`操作失敗：${err.message}`, 'error');
+  }
+}
+
+async function handleClick(e) {
   const sw = e.target.closest('[data-new-color]');
   if (sw) {
     state.newCourseColor = sw.dataset.newColor;
@@ -254,27 +264,6 @@ async function onClick(e) {
     case 'logout':
       await auth.signOut();
       break;
-    case 'mock-seed': {
-      const ok = await confirmDialog({ title: '載入示範資料', message: '會用 12 門課與數份示範作業<b>取代目前所有資料</b>，確定嗎？', okText: '載入' });
-      if (!ok) return;
-      await state.repo.replaceAll(buildSeed(new Date()));
-      state.selectedId = null;
-      localStorage.setItem(onboardKey(), '1');
-      render();
-      toast('已載入示範資料');
-      break;
-    }
-    case 'mock-clear': {
-      const ok = await confirmDialog({ title: '清空資料', message: '會刪除這個瀏覽器中的所有課程與作業，用來體驗首次使用流程。確定嗎？', okText: '清空', danger: true });
-      if (!ok) return;
-      await state.repo.replaceAll({ courses: [], assignments: [] });
-      localStorage.removeItem(onboardKey());
-      state.selectedId = null;
-      state.view = 'todo';
-      render();
-      maybeOnboard();
-      break;
-    }
   }
 }
 
@@ -287,7 +276,13 @@ async function onSubmit(e) {
   if (msg) { input.focus(); return; }
   const name = input.value.trim();
   input.value = '';
-  await state.repo.addCourse({ name, color: state.newCourseColor });
+  try {
+    await state.repo.addCourse({ name, color: state.newCourseColor });
+  } catch (err) {
+    $('#new-course-name').value = name;
+    $('#new-course-err').textContent = `新增失敗：${err.message}`;
+    return;
+  }
   toast(`已新增課程「${name}」`);
   $('#new-course-name')?.focus();
 }
